@@ -17,19 +17,19 @@ from weather_epw import ESSENTIAL, epw_rows, hourly_index, prepare_weather, writ
 
 
 def _configured_value(name):
-    value = os.getenv(name)
-    if value:
-        return value.strip()
     try:
         value = st.secrets.get(name, "")
     except StreamlitSecretNotFoundError:
-        return ""
-    return value.strip() if isinstance(value, str) else ""
+        value = ""
+    if isinstance(value, str) and value.strip():
+        return value.strip(), "les secrets Streamlit"
+    value = os.getenv(name, "").strip()
+    return value, "une variable d’environnement" if value else ""
 
 
 def _access_controls(station):
-    app_id = _configured_value("METEOFRANCE_APP_ID")
-    api_key = _configured_value("METEOFRANCE_API_KEY")
+    app_id, app_source = _configured_value("METEOFRANCE_APP_ID")
+    api_key, key_source = _configured_value("METEOFRANCE_API_KEY")
     modes = {
         API_KEY: "Clé API",
         ACCESS_TOKEN: "Jeton OAuth2",
@@ -38,13 +38,13 @@ def _access_controls(station):
     default = APPLICATION_ID if app_id else API_KEY
     mode = st.radio("Accès Météo-France", list(modes), index=list(modes).index(default),
                     format_func=modes.__getitem__, horizontal=True)
-    label, hint, value = {
-        API_KEY: ("Clé API Météo-France", "Clé créée en mode API Key sur le portail.", api_key),
-        ACCESS_TOKEN: ("Jeton OAuth2 Météo-France", "Jeton temporaire obtenu avec Generate Token.", ""),
-        APPLICATION_ID: ("Identifiant d’application OAuth2", "Valeur qui suit Basic dans la commande curl du portail.", app_id),
+    label, hint, value, source = {
+        API_KEY: ("Clé API Météo-France", "Clé créée en mode API Key sur le portail.", api_key, key_source),
+        ACCESS_TOKEN: ("Jeton OAuth2 Météo-France", "Jeton temporaire obtenu avec Generate Token.", "", ""),
+        APPLICATION_ID: ("Identifiant d’application OAuth2", "Valeur qui suit Basic dans la commande curl du portail.", app_id, app_source),
     }[mode]
     if value:
-        st.caption("Identifiant chargé depuis la configuration locale.")
+        st.caption(f"Identifiant chargé depuis {source}.")
     else:
         value = st.text_input(label, type="password", help=hint, key=f"meteo_secret_{mode}")
     auth = st.session_state.get("meteo_auth")
