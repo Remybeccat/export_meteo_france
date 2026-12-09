@@ -1,6 +1,8 @@
 """Client de l'API Données climatologiques de Météo-France."""
+import base64
 import gzip
 import io
+import json
 import math
 import re
 import time
@@ -34,7 +36,12 @@ class MeteoFranceAuth:
         if not self._value:
             raise MeteoFranceError("Renseigne l’identifiant d’accès Météo-France correspondant au mode sélectionné.")
         if self.mode == API_KEY:
-            return {"apikey": self._header_value(self._value)}
+            key = self._header_value(self._value)
+            if _has_incomplete_jwt(key):
+                raise MeteoFranceError(
+                    "La clé API est incomplète. Copie les trois segments du jeton, séparés par deux points."
+                )
+            return {"apikey": key}
         if self.mode == ACCESS_TOKEN:
             token = self._remove_prefix(self._value, "Bearer ")
             return {"Authorization": f"Bearer {self._header_value(token)}"}
@@ -85,6 +92,30 @@ class MeteoFranceAuth:
         self._renew_at = time.monotonic() + lifetime - min(30, lifetime / 2)
 
 
+def _has_incomplete_jwt(key):
+    parts = key.split(".")
+    if not key.startswith("eyJ") or (len(parts) == 3 and all(parts)):
+        return False
+    header = parts[0]
+    try:
+        decoded = json.loads(base64.urlsafe_b64decode(header + "=" * (-len(header) % 4)))
+    except ValueError:
+        return False
+    return isinstance(decoded, dict) and "alg" in decoded
+
+
+def _gateway_code(response):
+    try:
+        payload = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    fault = payload.get("fault")
+    code = str((fault if isinstance(fault, dict) else payload).get("code", ""))
+    return code if re.fullmatch(r"90[0-9]{4}", code) else ""
+
+
 def _get(session, auth, endpoint, **params):
     try:
         response = session.get(
@@ -101,11 +132,18 @@ def _get(session, auth, endpoint, **params):
 
     status = response.status_code
     if status == 401:
+        code = _gateway_code(response)
         if auth.mode == API_KEY:
-            detail = "Vérifie la clé API, sa date d’expiration et le mode choisi. Pour « Generate Token », utilise Jeton OAuth2."
+            detail = "Vérifie que la clé API est complète, encore valide et générée pour l’application abonnée à DonneesPubliquesClimatologie."
         else:
             detail = "Vérifie la validité du jeton OAuth2 et l’application qui l’a émis."
-        raise MeteoFranceError(f"Authentification refusée (HTTP 401). {detail}")
+        detail = {
+            "900902": "La passerelle Météo-France n’a reconnu aucun identifiant dans la requête.",
+            "900903": "L’identifiant Météo-France a expiré.",
+            "900905": "La passerelle Météo-France refuse le type d’identifiant pour cette requête.",
+        }.get(code, detail)
+        reference = f"HTTP 401, code Météo-France {code}" if code else "HTTP 401"
+        raise MeteoFranceError(f"Authentification refusée ({reference}). {detail}")
     if status == 403:
         raise MeteoFranceError(
             "Accès interdit (HTTP 403). Sur le portail, vérifie que l’application qui a produit "
