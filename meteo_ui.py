@@ -1,65 +1,26 @@
 """Interface Streamlit pour les données horaires Météo-France."""
 import calendar
 from datetime import date, timedelta
-import os
 
 import pandas as pd
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
 from degree_days import show_degree_days
-from meteo_france import (
-    ACCESS_TOKEN, API_KEY, APPLICATION_ID, MeteoFranceAuth, MeteoFranceError, check_access, fetch_hourly,
-)
+from meteo_france import MeteoFranceError, fetch_hourly
 from station_picker import select_station
 from weather_charts import show_weather_charts
 from weather_epw import ESSENTIAL, epw_rows, hourly_index, prepare_weather, write_epw
 
 
-def _configured_value(name):
+def _api_key():
     try:
-        value = st.secrets.get(name, "")
+        value = st.secrets.get("METEOFRANCE_API_KEY", "")
     except StreamlitSecretNotFoundError:
         value = ""
-    if isinstance(value, str) and value.strip():
-        return value.strip(), "les secrets Streamlit"
-    value = os.getenv(name, "").strip()
-    return value, "une variable d’environnement" if value else ""
-
-
-def _access_controls(station):
-    app_id, app_source = _configured_value("METEOFRANCE_APP_ID")
-    api_key, key_source = _configured_value("METEOFRANCE_API_KEY")
-    modes = {
-        API_KEY: "Clé API",
-        ACCESS_TOKEN: "Jeton OAuth2",
-        APPLICATION_ID: "OAuth2 automatique",
-    }
-    default = APPLICATION_ID if app_id else API_KEY
-    mode = st.radio("Accès Météo-France", list(modes), index=list(modes).index(default),
-                    format_func=modes.__getitem__, horizontal=True)
-    label, hint, value, source = {
-        API_KEY: ("Clé API Météo-France", "Clé créée en mode API Key sur le portail.", api_key, key_source),
-        ACCESS_TOKEN: ("Jeton OAuth2 Météo-France", "Jeton temporaire obtenu avec Generate Token.", "", ""),
-        APPLICATION_ID: ("Identifiant d’application OAuth2", "Valeur qui suit Basic dans la commande curl du portail.", app_id, app_source),
-    }[mode]
-    if value:
-        st.caption(f"Identifiant chargé depuis {source}.")
-    else:
-        value = st.text_input(label, type="password", help=hint, key=f"meteo_secret_{mode}")
-    auth = st.session_state.get("meteo_auth")
-    if auth is None or not auth.matches(mode, value):
-        auth = MeteoFranceAuth(mode, value)
-        st.session_state["meteo_auth"] = auth
-    if st.button("Tester l’accès à l’API"):
-        try:
-            with st.spinner(f"Vérification de l’accès à la station {station.name}…"):
-                check_access(auth, station.code)
-        except MeteoFranceError as exc:
-            st.error(str(exc))
-        else:
-            st.success(f"Accès confirmé pour {station.name} ({station.code}).")
-    return auth
+    if not isinstance(value, str) or not value.strip():
+        raise MeteoFranceError("L’accès aux relevés Météo-France doit être configuré par l’administrateur.")
+    return value.strip()
 
 
 def show_meteo_france():
@@ -68,7 +29,6 @@ def show_meteo_france():
     station = select_station()
     st.subheader("Période et récupération")
     period = st.radio("Période", ["Année civile", "Dates personnalisées"], horizontal=True)
-    auth = _access_controls(station)
     with st.form("meteo_france_hourly"):
         if period == "Année civile":
             year = int(st.number_input("Année des observations", 1850, default_year, default_year, step=1))
@@ -121,13 +81,14 @@ def show_meteo_france():
 
         index = hourly_index(start, end, station)
         try:
+            api_key = _api_key()
             with st.spinner("Commande et récupération des observations horaires…"):
-                raw = fetch_hourly(auth, station.code, index[0], index[-1])
+                raw = fetch_hourly(api_key, station.code, index[0], index[-1])
                 solar_raw = None
                 backup_warning = None
                 if backup and backup != station.code:
                     try:
-                        solar_raw = fetch_hourly(auth, backup, index[0], index[-1])
+                        solar_raw = fetch_hourly(api_key, backup, index[0], index[-1])
                     except MeteoFranceError as exc:
                         backup_warning = f"Station solaire {backup} indisponible. {exc}"
                 wx = prepare_weather(raw, index, station, solar_raw, backup, basis, 3 if fill_gaps else 0)
