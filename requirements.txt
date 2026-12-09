@@ -1,0 +1,8 @@
+streamlit>=1.55,<2
+pandas>=2.3,<4
+numpy>=2,<3
+pvlib>=0.15,<0.17
+requests>=2.31,<3
+folium>=0.20,<1
+streamlit-folium>=0.28.1,<1
+plotly>=6,<7
